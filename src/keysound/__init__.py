@@ -1,0 +1,233 @@
+"""keysound: mechanical keyboard sounds for every app on Linux (Wayland/X11), via evdev."""
+
+from __future__ import annotations
+
+import os
+
+# One audio click needs no BLAS thread pool; without this numpy spins one up per core.
+for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
+    os.environ.setdefault(_var, "1")
+
+import argparse
+import json
+import logging
+import sys
+from dataclasses import replace
+
+from . import config, control
+from .tone import CASES, FOAMS, SWITCHES, Sculpt
+
+SETTABLE = ["switch", "case", "foam", "lube", "volume", "pitch", "brightness", "depth", "notify",
+            "only_headphones", "headphone_sinks", "ignore_keyboards"]
+
+
+def _err(msg: str, code: int = 1) -> int:
+    print(msg, file=sys.stderr)
+    return code
+
+
+def _flag(value: str) -> bool:
+    v = value.lower()
+    if v in ("1", "true", "yes", "on"):
+        return True
+    if v in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(f"expected on/off, got {value!r}")
+
+
+def _apply(st: config.Settings, key: str, value: str) -> config.Settings:
+    b = st.build
+    if key in ("pitch", "brightness", "depth"):
+        b = replace(b, sculpt=replace(b.sculpt, **{key: float(value)}))
+    elif key == "lube":
+        b = replace(b, lube=int(value))
+    elif key == "volume":  # "+0.05" / "-0.05" are relative, for scroll bindings
+        b = replace(b, volume=round(b.volume + float(value) if value[:1] in "+-" else float(value), 2))
+    elif key in ("switch", "case", "foam"):
+        b = replace(b, **{key: value})
+    elif key in ("notify", "only_headphones"):
+        st = replace(st, **{key: _flag(value)})
+    elif key in ("headphone_sinks", "ignore_keyboards"):
+        st = replace(st, **{key: tuple(x.strip() for x in value.split(",") if x.strip())})
+    else:
+        raise ValueError(f"unknown setting {key!r}")
+    return replace(st, build=b.validated())
+
+
+def _save_and_apply(st: config.Settings, what: str) -> int:
+    config.save(st)
+    try:
+        r = control.request("reload")
+    except control.NotRunning:
+        print(f"{what} (saved; daemon not running)")
+        return 0
+    if not r.get("ok"):
+        return _err(f"saved, but the daemon rejected it: {r.get('error')}")
+    print(what)
+    return 0
+
+
+def _describe(s: dict) -> str:
+    if not s.get("running"):
+        return "keysound is not running"
+    if s["muted"]:
+        state = "muted"
+    elif not s["allowed"]:
+        state = "silent (output is not headphones)"
+    else:
+        state = "playing"
+    lines = [f"{state} · {s['switch']} · {s['case']} · {s['foam']} · lube {s['lube']} · volume {s['volume']:.2f}"]
+    if s["only_headphones"] and s.get("output"):
+        o = s["output"]
+        lines.append(f"output: {o['sink']} → {'headphones' if o['headphones'] else 'speakers'} ({o['why']})")
+    lines.append("keyboards: " + (", ".join(s["keyboards"]) or "none"))
+    return "\n".join(lines)
+
+
+def _try(switch: str | None, case: str | None, foam: str | None, force: bool) -> int:
+    """Preview a build without saving it. Plays through its own short-lived stream."""
+    from . import output
+    from .engine import demo_clip
+
+    st = config.load()
+    b = st.build
+    b = replace(b, switch=switch or b.switch, case=case or b.case, foam=foam or b.foam)
+    try:
+        b = b.validated()
+    except ValueError as e:
+        return _err(str(e), 2)
+    if st.only_headphones and not force:
+        v = output.current(st.headphone_sinks)
+        if not v.headphones:
+            return _err(f"not playing: only_headphones is on and {v.sink} is not headphones ({v.why}). "
+                        "Use --force to play anyway.")
+    import sounddevice as sd
+
+    clip = demo_clip(b)
+    sd.play(clip, 48000, blocking=True)
+    changed = b != st.build
+    print(f"{b.switch} · {b.case} · {b.foam}" + ("   (preview only; keep it with `keysound set`)" if changed else ""))
+    return 0
+
+
+def _outputs() -> int:
+    from . import output
+
+    st = config.load()
+    try:
+        default, sinks = output.list_sinks()
+    except Exception as e:  # noqa: BLE001 - report any pactl failure to the user
+        return _err(f"cannot query PipeWire: {e}")
+    for sink in sinks:
+        v = output.classify(sink, st.headphone_sinks)
+        mark = "*" if sink.get("name") == default else " "
+        print(f"{mark} {'headphones' if v.headphones else 'speakers  '}  {v.sink}\n"
+              f"      {sink.get('description', '')} · {v.why}")
+    print(f"\n* = default output. only_headphones = {'on' if st.only_headphones else 'off'}")
+    print("Treat another sink as headphones: keysound set headphone_sinks NAME[,NAME…]")
+    return 0
+
+
+def _keyboards() -> int:
+    try:
+        r = control.request("keyboards")
+    except control.NotRunning as e:
+        return _err(str(e))
+    for k in r["keyboards"]:
+        print(f"{'listening' if k['listening'] else 'ignored  '}  {k['name']}  ({k['path']})")
+    print("\nSilence a keyboard: keysound set ignore_keyboards 'NAME-GLOB[,…]'   e.g. 'libvirtualhid*'")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="keysound", description="Mechanical keyboard sounds for every app.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run", help="run the daemon in the foreground (systemd uses this)")
+    s = sub.add_parser("status", help="what the daemon is doing right now")
+    s.add_argument("--json", action="store_true")
+    sub.add_parser("watch", help="print the state as a JSON line now and on every change (for bars)")
+    for name, what in (("toggle", "mute / unmute"), ("mute", "mute"), ("unmute", "unmute"),
+                       ("reload", "re-read the config file"), ("stop", "stop the daemon")):
+        sub.add_parser(name, help=what)
+    lst = sub.add_parser("list", help="available switches, cases and foams")
+    lst.add_argument("--json", action="store_true")
+    sub.add_parser("outputs", help="audio outputs and whether each counts as headphones")
+    sub.add_parser("keyboards", help="keyboards the daemon listens to or ignores")
+    t = sub.add_parser("try", help="preview a switch without saving, e.g. `keysound try topre --case wood`")
+    t.add_argument("switch", nargs="?", choices=list(SWITCHES))
+    t.add_argument("--case", choices=CASES)
+    t.add_argument("--foam", choices=FOAMS)
+    t.add_argument("--force", action="store_true", help="play even if only_headphones would block it")
+    s = sub.add_parser("set", help="change one setting and apply it, e.g. `keysound set switch mxBlue`")
+    s.add_argument("key", choices=SETTABLE)
+    s.add_argument("value")
+    c = sub.add_parser("cycle", help="move to the next switch (for a bar click or key binding)")
+    c.add_argument("what", choices=["switch"])
+    c.add_argument("--back", action="store_true")
+    a = p.parse_args(argv)
+
+    if a.cmd == "run":
+        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+        from .daemon import AlreadyRunning, Daemon
+
+        try:
+            Daemon().run()
+        except AlreadyRunning as e:
+            return _err(str(e))
+        return 0
+    if a.cmd == "status":
+        try:
+            st = control.request("status")
+        except control.NotRunning:
+            st = {"running": False}
+        print(json.dumps(st) if a.json else _describe(st))
+        return 0 if st.get("running") else 3
+    if a.cmd == "watch":
+        try:
+            for st in control.watch():
+                print(json.dumps(st), flush=True)
+        except (KeyboardInterrupt, BrokenPipeError):
+            pass
+        return 0
+    if a.cmd in ("toggle", "mute", "unmute", "reload", "stop"):
+        try:
+            r = control.request(a.cmd)
+        except control.NotRunning as e:
+            return _err(str(e))
+        if not r.get("ok"):
+            return _err(r.get("error") or "failed")
+        if a.cmd != "stop":
+            print(_describe(r))
+        return 0
+    if a.cmd == "list":
+        cur = config.load().build
+        if a.json:
+            print(json.dumps({"switch": [{"id": k, "description": d} for k, (_, d) in SWITCHES.items()],
+                              "case": list(CASES), "foam": list(FOAMS)}))
+            return 0
+        print("switch:")
+        for k, (_, desc) in SWITCHES.items():
+            print(f"  {'*' if k == cur.switch else ' '} {k:<8} {desc}")
+        print(f"case:   {', '.join(CASES)}\nfoam:   {', '.join(FOAMS)}")
+        print(f"lube: 0..3   volume: 0..1   {', '.join(Sculpt.__dataclass_fields__)}: -1..1")
+        print("Preview without saving: keysound try SWITCH [--case CASE] [--foam FOAM]")
+        return 0
+    if a.cmd == "outputs":
+        return _outputs()
+    if a.cmd == "keyboards":
+        return _keyboards()
+    if a.cmd == "try":
+        return _try(a.switch, a.case, a.foam, a.force)
+    if a.cmd == "set":
+        try:
+            st = _apply(config.load(), a.key, a.value)
+        except ValueError as e:
+            return _err(str(e), 2)
+        return _save_and_apply(st, f"{a.key} = {a.value}")
+    if a.cmd == "cycle":
+        st = config.load()
+        ids = list(SWITCHES)
+        nxt = ids[(ids.index(st.build.switch) + (-1 if a.back else 1)) % len(ids)]
+        return _save_and_apply(replace(st, build=replace(st.build, switch=nxt)), f"switch = {nxt}")
+    return 2
+

@@ -1,0 +1,35 @@
+id          = "neihyud/keysound"
+name        = "Keysound"
+version     = "1.1.0"
+plugin_api  = 26  # getSetting
+author      = "neihyud"
+license     = "MIT"
+icon        = "keyboard"
+description = "Keysound status on the bar and a settings panel: click for settings, right-click to mute, scroll for volume."
+dependencies = ["keysound"]
+
+[[widget]]
+id    = "status"
+entry = "widget.luau"
+
+  [[widget.setting]]
+  key       = "show_switch"
+  type      = "bool"
+  label_key = "settings.show_switch.label"
+  description_key = "settings.show_switch.description"
+  default   = false
+
+# Background: the single `keysound watch` stream; publishes the state as "status".
+[[service]]
+id    = "watch"
+entry = "service.luau"
+
+# Settings panel, opened from the bar widget (or: noctalia msg panel-toggle neihyud/keysound:panel).
+[[panel]]
+id              = "panel"
+entry           = "panel.luau"
+width           = 400
+height          = 640
+placement       = "attached"
+position        = "auto"
+open_near_click = true
