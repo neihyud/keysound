@@ -1,6 +1,7 @@
 # keysound
 
 Tiếng bàn phím cơ cho mọi app trên Linux (niri/Wayland, cả X11), chạy nền bằng systemd user service.
+Có thêm bản Windows (chưa kiểm thử trên máy thật), xem [Windows](#windows).
 
 - Đọc phím qua evdev (`/dev/input/event*`), cần user thuộc group `input`. Chỉ đọc, **không grab**,
   không ghi log phím nào. Chỉ dùng key code và trạng thái nhấn/nhả, không đọc ký tự.
@@ -76,6 +77,16 @@ Chuột hiện trong `keysound keyboards`, tuân theo `ignore_keyboards`, mute v
 bàn phím. Touchpad không được tính là chuột. Thiết bị vừa là bàn phím vừa có nút chuột chỉ kêu một
 lần, và nút chuột của nó cũng chỉ kêu khi `mouse` bật.
 
+Chọn tiếng click (áp dụng ngay, `keysound status` hiện cả ba):
+
+```fish
+keysound set mouse_sound Space    # phím nào của pack: KeyA (mặc định), Space, Enter, Backspace,
+                                  # Tab, Escape, ShiftLeft, CapsLock
+keysound set mouse_volume 0.4     # so với tiếng phím, 0..2 (mặc định 0.6); +0.05 / -0.05 cũng được
+keysound set mouse_switch topre   # switch riêng cho chuột (giữ case/foam/lube của bàn phím)
+keysound set mouse_switch ''      # lại theo switch của bàn phím (mặc định)
+```
+
 ## Tự dịu tiếng khi gõ nhanh
 
 `soften_fast` (mặc định bật) hạ nhẹ mỗi tiếng phím khi bạn gõ nhanh, để chuỗi phím dồn dập không
@@ -136,6 +147,48 @@ Thêm vào khối `binds` (ví dụ `~/.config/niri/cfg/keybinds.kdl`):
 ```kdl
 Mod+Shift+K hotkey-overlay-title="Keysound: mute/unmute" { spawn "keysound" "toggle"; }
 ```
+
+## Windows
+
+Chưa được kiểm thử trên máy Windows thật: phần logic dùng chung (bảng scan code → tên phím, kênh
+điều khiển, đường dẫn) có test chạy trên Linux, còn phần gọi Win32 được viết theo tài liệu Microsoft.
+
+- Bắt phím bằng low-level hook (`SetWindowsHookExW`, `WH_KEYBOARD_LL`, và `WH_MOUSE_LL` khi bật
+  `mouse`) qua `ctypes`, không cần thư viện thêm, không cần quyền admin. Chỉ đọc scan code và cờ
+  nhấn/nhả, không dịch ra ký tự, không chặn phím, không ghi log phím.
+- CLI nói chuyện với daemon qua TCP `127.0.0.1` (cổng ngẫu nhiên, không mở ra mạng). Cổng và một
+  token ngẫu nhiên nằm trong `%LOCALAPPDATA%\keysound\control.json`; lệnh thiếu token bị từ chối.
+- Config: `%APPDATA%\keysound\config.toml`. Trạng thái mute: `%LOCALAPPDATA%\keysound\state.json`.
+
+Cài (cần Python 3.14 và [uv](https://docs.astral.sh/uv/)):
+
+```powershell
+cd keysound
+uv tool install --force .
+keysound run          # chạy thử ở cửa sổ này; Ctrl+C hoặc `keysound stop` ở cửa sổ khác để dừng
+```
+
+Chạy nền khi đăng nhập: tạo shortcut trong thư mục Startup (`Win+R` → `shell:startup`) với lệnh
+`"<uv tool dir>\keysound\Scripts\pythonw.exe" -m keysound run` (`uv tool dir` in ra thư mục đó).
+`pythonw` không mở cửa sổ console; một số bản uv tạo `pythonw.exe` vẫn mở console, khi đó dùng
+shortcut tới `keysound.exe run` (đường dẫn: `uv tool dir --bin`) và đặt "Run: Minimized". Task
+Scheduler cũng được: task "At log on", chỉ "Run only when user is logged on" (hook cần phiên đăng
+nhập của bạn). Không có console thì log ghi vào `%LOCALAPPDATA%\keysound\keysound.log`. Dừng:
+`keysound stop`.
+
+Hạn chế đã biết:
+
+- `only_headphones`, `headphone_sinks`, `ignore_keyboards` không có trên Windows: `keysound set` từ
+  chối bật chúng, `keysound status` ghi rõ là bị bỏ qua, `keysound outputs` báo không hỗ trợ. Tiếng
+  luôn phát ra đầu ra mặc định.
+- Low-level hook không phân biệt thiết bị: `keysound keyboards` chỉ hiện "all keyboards" / "all mice".
+- Không có thông báo (notify-send là của Linux).
+- Có thể không nghe được phím khi cửa sổ của một tiến trình chạy quyền admin đang được focus (UIPI),
+  và không nghe trên màn hình khóa / hộp thoại UAC (secure desktop).
+- Windows tự gỡ hook nếu callback chậm quá `LowLevelHooksTimeout` (tối đa 1 giây) mà không báo.
+  Callback ở đây chỉ xếp sự kiện vào hàng đợi nên rất khó xảy ra; nếu tiếng phím tự dưng mất thì
+  `keysound set mouse on` rồi `off` (hoặc khởi động lại daemon) để cài lại hook.
+- Không có SIGHUP: sửa config bằng tay xong thì chạy `keysound reload`.
 
 ## Phát triển
 

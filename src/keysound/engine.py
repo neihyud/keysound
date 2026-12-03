@@ -7,6 +7,7 @@ import logging
 import random
 import time
 from collections import deque
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 
@@ -108,7 +109,7 @@ def render(samples: np.ndarray, src_sr: int, start: float, dur: float, tone: Ton
 class Pack:
     def __init__(self, name: str, root: Path = PACKS_DIR):
         d = root / name
-        self.cfg = json.loads((d / "config.json").read_text())
+        self.cfg = json.loads((d / "config.json").read_text(encoding="utf-8"))
         if self.cfg.get("definition_method") != "single":
             raise ValueError(f"{name}: only Mechvibes 'single' packs are supported")
         data, self.sr = sf.read(d / self.cfg["audio_file"], dtype="float32", always_2d=True)
@@ -342,6 +343,7 @@ class Engine:
         self.soften = True  # soften_fast setting
         self.pacer = Pacer()
         self._bank = Voicebank(build, sr, root)
+        self._mouse_bank: Voicebank | None = None  # None: clicks use the keyboard's bank
 
     @property
     def build(self) -> Build:
@@ -350,13 +352,27 @@ class Engine:
     def set_build(self, build: Build):
         self._bank = Voicebank(build, self.mixer.sr, self.root)
 
+    def set_mouse_switch(self, switch: str):
+        """Give clicks their own switch, keeping the keyboard's case, foam and sculpt; "" = none."""
+        b = self.build
+        same = not switch or switch == b.switch
+        self._mouse_bank = None if same else Voicebank(replace(b, switch=switch), self.mixer.sr, self.root)
+
     def key(self, code: str, down: bool, gain: float = 1.0):
+        self._play(self._bank, code, down, gain)
+
+    def click(self, code: str, gain: float):
+        if self._mouse_bank is None:
+            self.key(code, True, gain)
+        else:
+            self._play(self._mouse_bank, code, True, gain)
+
+    def _play(self, bank: Voicebank, code: str, down: bool, gain: float):
         if self.muted or not self.allowed:
             return
-        bank = self._bank
         now = time.monotonic()
         pace = self.pacer.press(now) if down else self.pacer.gain(now)
         s = bank.get(code, down)
         if s is not None:
             jitter = 10 ** (random.uniform(-1.5, 1.5) / 20)
-            self.mixer.play(s, bank.build.volume * gain * jitter * (pace if self.soften else 1.0))
+            self.mixer.play(s, self._bank.build.volume * gain * jitter * (pace if self.soften else 1.0))

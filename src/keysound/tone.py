@@ -20,6 +20,8 @@ SWITCHES: dict[str, tuple[str, str]] = {
 
 CASES = ("aluminum", "plastic", "wood", "brass")
 FOAMS = ("none", "case", "full")
+MOUSE_SOUND, MOUSE_GAIN = "KeyA", 0.6  # default mouse click: the pack's KeyA press, a bit softer
+MOUSE_SOUNDS = ("KeyA", "Space", "Enter", "Backspace", "Tab", "Escape", "ShiftLeft", "CapsLock")
 
 
 @dataclass(frozen=True)

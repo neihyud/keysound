@@ -90,7 +90,7 @@ name = "keysound"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "evdev" },
+    { name = "evdev", marker = "sys_platform == 'linux'" },
     { name = "numpy" },
     { name = "sounddevice" },
     { name = "soundfile" },
@@ -103,7 +103,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "evdev", specifier = ">=2.0.0" },
+    { name = "evdev", marker = "sys_platform == 'linux'", specifier = ">=2.0.0" },
     { name = "numpy", specifier = ">=2.5.5" },
     { name = "sounddevice", specifier = ">=0.5.6" },
     { name = "soundfile", specifier = ">=0.14.0" },

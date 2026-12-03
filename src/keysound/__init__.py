@@ -1,4 +1,4 @@
-"""keysound: mechanical keyboard sounds for every app on Linux (Wayland/X11), via evdev."""
+"""keysound: mechanical keyboard sounds for every app, on Linux (evdev) and Windows (low-level hooks)."""
 
 from __future__ import annotations
 
@@ -9,17 +9,18 @@ for _var in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_var, "1")
 
 import argparse
+import io
 import json
 import logging
 import sys
 from dataclasses import replace
 
 from . import config, control
-from .tone import CASES, FOAMS, SWITCHES, Sculpt
+from .tone import CASES, FOAMS, MOUSE_SOUNDS, SWITCHES, Sculpt
 
 SETTABLE = ["switch", "case", "foam", "lube", "volume", "pitch", "brightness", "depth", "notify",
             "only_headphones", "headphone_sinks", "ignore_keyboards", "mouse",
-            "soften_fast"]
+            "soften_fast", "mouse_sound", "mouse_volume", "mouse_switch"]
 
 
 def _err(msg: str, code: int = 1) -> int:
@@ -36,14 +37,23 @@ def _flag(value: str) -> bool:
     raise ValueError(f"expected on/off, got {value!r}")
 
 
+def _volume(old: float, value: str) -> float:
+    """"+0.05" / "-0.05" are relative, for scroll bindings."""
+    return round(old + float(value) if value[:1] in "+-" else float(value), 2)
+
+
 def _apply(st: config.Settings, key: str, value: str) -> config.Settings:
     b = st.build
     if key in ("pitch", "brightness", "depth"):
         b = replace(b, sculpt=replace(b.sculpt, **{key: float(value)}))
     elif key == "lube":
         b = replace(b, lube=int(value))
-    elif key == "volume":  # "+0.05" / "-0.05" are relative, for scroll bindings
-        b = replace(b, volume=round(b.volume + float(value) if value[:1] in "+-" else float(value), 2))
+    elif key == "volume":
+        b = replace(b, volume=_volume(b.volume, value))
+    elif key == "mouse_volume":
+        st = replace(st, mouse_volume=_volume(st.mouse_volume, value))
+    elif key in ("mouse_sound", "mouse_switch"):
+        st = replace(st, **{key: value})
     elif key in ("switch", "case", "foam"):
         b = replace(b, **{key: value})
     elif key in ("notify", "only_headphones", "mouse", "soften_fast"):
@@ -52,7 +62,10 @@ def _apply(st: config.Settings, key: str, value: str) -> config.Settings:
         st = replace(st, **{key: tuple(x.strip() for x in value.split(",") if x.strip())})
     else:
         raise ValueError(f"unknown setting {key!r}")
-    return replace(st, build=b.validated())
+    st = replace(st, build=b).validated()
+    if key in config.unsupported() and getattr(st, key):
+        raise ValueError(f"{key} is not supported on this platform")
+    return st
 
 
 def _save_and_apply(st: config.Settings, what: str) -> int:
@@ -83,9 +96,14 @@ def _describe(s: dict) -> str:
         lines.append(f"output: {o['sink']} → {'headphones' if o['headphones'] else 'speakers'} ({o['why']})")
     lines.append("keyboards: " + (", ".join(s["keyboards"]) or "none"))
     if "mouse" in s:
-        lines.append("mouse: " + ("on · " + (", ".join(s["mice"]) or "no mouse found") if s["mouse"] else "off"))
+        click = ""
+        if "mouse_sound" in s:
+            click = f"{s['mouse_sound']} · volume {s['mouse_volume']:.2f} · {s['mouse_switch'] or 'same switch'} · "
+        lines.append("mouse: " + ("on · " + click + (", ".join(s["mice"]) or "no mouse found") if s["mouse"] else "off"))
     if "soften_fast" in s:
         lines.append("soften fast typing: " + ("on" if s["soften_fast"] else "off"))
+    if s.get("unsupported"):
+        lines.append("not available on this platform (ignored): " + ", ".join(s["unsupported"]))
     return "\n".join(lines)
 
 
@@ -101,7 +119,7 @@ def _try(switch: str | None, case: str | None, foam: str | None, force: bool) ->
         b = b.validated()
     except ValueError as e:
         return _err(str(e), 2)
-    if st.only_headphones and not force:
+    if st.only_headphones and "only_headphones" not in config.unsupported() and not force:
         v = output.current(st.headphone_sinks)
         if not v.headphones:
             return _err(f"not playing: only_headphones is on and {v.sink} is not headphones ({v.why}). "
@@ -118,6 +136,8 @@ def _try(switch: str | None, case: str | None, foam: str | None, force: bool) ->
 def _outputs() -> int:
     from . import output
 
+    if "only_headphones" in config.unsupported():
+        return _err("outputs: only_headphones is not available on this platform")
     st = config.load()
     try:
         default, sinks = output.list_sinks()
@@ -149,7 +169,7 @@ def _keyboards() -> int:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="keysound", description="Mechanical keyboard sounds for every app.")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("run", help="run the daemon in the foreground (systemd uses this)")
+    sub.add_parser("run", help="run the daemon in the foreground (systemd or a Windows startup entry uses this)")
     s = sub.add_parser("status", help="what the daemon is doing right now")
     s.add_argument("--json", action="store_true")
     sub.add_parser("watch", help="print the state as a JSON line now and on every change (for bars)")
@@ -172,11 +192,22 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("what", choices=["switch"])
     c.add_argument("--back", action="store_true")
     a = p.parse_args(argv)
+    if config.WINDOWS and isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="replace")  # a redirected stdout uses the ANSI code page
 
     if a.cmd == "run":
-        logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
-        from .daemon import AlreadyRunning, Daemon
+        log_file = None
+        if sys.stderr is None:  # pythonw on Windows has no console
+            log_file = config.runtime_dir() / "keysound.log"
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s" if log_file else
+                            "%(levelname)s %(message)s", filename=log_file, encoding="utf-8")
+        from .core import AlreadyRunning
 
+        if config.WINDOWS:
+            from .windows import WinDaemon as Daemon
+        else:
+            from .daemon import Daemon
         try:
             Daemon().run()
         except AlreadyRunning as e:
@@ -210,12 +241,13 @@ def main(argv: list[str] | None = None) -> int:
         cur = config.load().build
         if a.json:
             print(json.dumps({"switch": [{"id": k, "description": d} for k, (_, d) in SWITCHES.items()],
-                              "case": list(CASES), "foam": list(FOAMS)}))
+                              "case": list(CASES), "foam": list(FOAMS), "mouse_sound": list(MOUSE_SOUNDS)}))
             return 0
         print("switch:")
         for k, (_, desc) in SWITCHES.items():
             print(f"  {'*' if k == cur.switch else ' '} {k:<8} {desc}")
         print(f"case:   {', '.join(CASES)}\nfoam:   {', '.join(FOAMS)}")
+        print(f"mouse_sound: {', '.join(MOUSE_SOUNDS)}   mouse_volume: 0..2   mouse_switch: a switch, or ''")
         print(f"lube: 0..3   volume: 0..2   {', '.join(Sculpt.__dataclass_fields__)}: -1..1")
         print("Preview without saving: keysound try SWITCH [--case CASE] [--foam FOAM]")
         return 0

@@ -1,14 +1,14 @@
 [project]
 name = "keysound"
 version = "0.1.0"
-description = "Mechanical keyboard sounds for every app on Linux (niri/Wayland), via evdev"
+description = "Mechanical keyboard sounds for every app on Linux (evdev) and Windows (low-level hooks)"
 readme = "README.md"
 authors = [
     { name = "neihyud", email = "shinestarbn1@gmail.com" }
 ]
 requires-python = ">=3.14"
 dependencies = [
-    "evdev>=2.0.0",
+    "evdev>=2.0.0; sys_platform == 'linux'",
     "numpy>=2.5.5",
     "sounddevice>=0.5.6",
     "soundfile>=0.14.0",
