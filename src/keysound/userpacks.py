@@ -22,6 +22,10 @@ MAX_CONFIG_BYTES = 1 << 20
 MAX_AUDIO_BYTES = 32 << 20
 MAX_ENTRIES = 4096
 MAX_SECONDS = 900
+MAX_RATE = 192000
+MAX_DECODED_BYTES = 256 << 20
+MAX_KEYS = 512
+MAX_SPAN_MS = 2000
 AUDIO_TYPES = (".ogg", ".wav", ".flac", ".mp3")
 REFERENCE = "mxBrown"
 KEEP = ("id", "name", "author", "config_version", "definition_method", "definitions")
@@ -112,7 +116,7 @@ def _find_config(names: list[str]) -> str:
 def _span(t) -> bool:
     return (isinstance(t, list) and len(t) == 2
             and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in t)
-            and 0 <= t[0] < t[1])
+            and 0 <= t[0] < t[1] <= t[0] + MAX_SPAN_MS)
 
 
 def _check_config(cfg) -> None:
@@ -130,10 +134,13 @@ def _check_config(cfg) -> None:
     defs = cfg.get("definitions")
     if not isinstance(defs, dict) or not defs:
         raise PackError("config.json has no key definitions")
+    if len(defs) > MAX_KEYS:
+        raise PackError(f"config.json defines {len(defs)} keys; at most {MAX_KEYS} are accepted")
     for key, d in defs.items():
         timing = d.get("timing") if isinstance(d, dict) else None
         if not (isinstance(timing, list) and len(timing) <= 2 and all(_span(t) for t in timing)):
-            raise PackError(f"key {key!r}: timing must be a list of up to two [start_ms, end_ms] pairs")
+            raise PackError(f"key {key!r}: timing must be a list of up to two [start_ms, end_ms] pairs, "
+                            f"each at most {MAX_SPAN_MS} ms long")
     if not (defs.get("KeyA") or {}).get("timing"):
         raise PackError("the pack has no sound for KeyA, which keysound plays for keys a pack lacks")
 
@@ -163,6 +170,9 @@ def _check_audio(path: Path, audio: str, defs: dict) -> list[str]:
         info = sf.info(path)
         if info.frames / info.samplerate > MAX_SECONDS or not 1 <= info.channels <= 8:
             raise PackError(f"{audio}: longer than {MAX_SECONDS // 60} minutes or an odd channel count")
+        if info.samplerate > MAX_RATE or info.frames * info.channels * 4 > MAX_DECODED_BYTES:
+            raise PackError(f"{audio}: sample rate above {MAX_RATE} Hz or over {MAX_DECODED_BYTES >> 20} MB "
+                            "once decoded")
         pack = Pack(path.parent.name, path.parent.parent)
     except (RuntimeError, sf.SoundFileError, ZeroDivisionError) as e:
         raise PackError(f"cannot decode the audio file {audio!r}: {e}") from None
@@ -188,6 +198,7 @@ def import_pack(src: Path, name: str | None = None) -> tuple[str, list[str]]:
         except (json.JSONDecodeError, UnicodeDecodeError) as e:
             raise PackError(f"config.json is not valid JSON: {e}") from None
         _check_config(cfg)
+        cfg["definitions"] = {k: d for k, d in cfg["definitions"].items() if d["timing"]}
         audio = cfg.get("audio_file")
         ext = posixpath.splitext(audio)[1].lower() if isinstance(audio, str) else ""
         if ext not in AUDIO_TYPES:

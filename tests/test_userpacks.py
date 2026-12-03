@@ -1,28 +1,25 @@
 import json
+import sys
+import types
 import zipfile
 
 import numpy as np
 import pytest
 import soundfile as sf
-from test_keysound import _pump
 
-from keysound import config, control, main
-from keysound.daemon import Daemon
+from keysound import config, main, userpacks
+from keysound.core import Core
 from keysound.engine import TARGET_LOUDNESS, Voicebank, normalize_gain
-from keysound.tone import BUILTIN_SWITCHES, SWITCHES, Build
-from keysound.userpacks import MAX_AUDIO_BYTES, PackError, import_pack, remove
+from keysound.tone import BUILTIN_SWITCHES, SWITCHES, Build, slice_for
+from keysound.userpacks import MAX_AUDIO_BYTES, MAX_KEYS, PackError, import_pack, remove
 
 SR = 44100
 KEYS = ("KeyA", "Space", "Enter")
 
 
 @pytest.fixture
-def home(tmp_path, monkeypatch):
-    for var in ("XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"):
-        monkeypatch.setenv(var, str(tmp_path / var))
-    yield tmp_path
-    for k in [k for k in SWITCHES if k not in BUILTIN_SWITCHES]:
-        del SWITCHES[k]
+def home(tmp_path):
+    return tmp_path
 
 
 def _cfg(**over) -> dict:
@@ -32,16 +29,16 @@ def _cfg(**over) -> dict:
             "audio_file": "click.wav", "definitions": defs} | over
 
 
-def _audio() -> bytes:
+def _audio(sr: int = SR) -> bytes:
     import io
 
-    x = np.zeros(SR, np.float32)
+    x = np.zeros(sr, np.float32)
     rng = np.random.default_rng(1)
     for i in range(len(KEYS) * 2):
-        a = int((i * 100 + 12) * SR / 1000)
+        a = int((i * 100 + 12) * sr / 1000)
         x[a : a + 1000] = rng.uniform(-1, 1, 1000) * np.exp(-np.arange(1000) / 200) * 0.02
     buf = io.BytesIO()
-    sf.write(buf, x, SR, format="WAV")
+    sf.write(buf, x, sr, format="WAV")
     return buf.getvalue()
 
 
@@ -83,8 +80,6 @@ def test_zip_import_makes_a_normalized_switch_listed_everywhere(home, capsys):
 
 
 def test_folder_import_names_collisions_and_preview(home, capsys, monkeypatch):
-    import sounddevice
-
     d = _folder(home / "src")
     assert main(["import", str(d), "--name", "mine"]) == 0
     assert "imported as switch 'mine'" in capsys.readouterr().out
@@ -92,7 +87,8 @@ def test_folder_import_names_collisions_and_preview(home, capsys, monkeypatch):
         with pytest.raises(PackError, match=why):
             import_pack(d, name)
     played = []
-    monkeypatch.setattr(sounddevice, "play", lambda clip, sr, blocking: played.append(clip))
+    fake = types.SimpleNamespace(play=lambda clip, sr, blocking: played.append(clip))
+    monkeypatch.setitem(sys.modules, "sounddevice", fake)
     assert main(["try", "mine"]) == 0 and np.abs(played[0]).max() > 0
     assert _leftovers(home) == ["mine"]
 
@@ -149,7 +145,10 @@ def test_folder_symlink_out_of_the_pack_is_refused(home):
     secret.write_bytes(_audio())
     d = _folder(home / "src", cfg=_cfg(audio_file="link.wav"))
     (d / "link.wav").unlink()
-    (d / "link.wav").symlink_to(secret)
+    try:
+        (d / "link.wav").symlink_to(secret)
+    except OSError:
+        pytest.skip("creating symlinks needs Developer Mode or admin rights on Windows")
     with pytest.raises(PackError, match="not a file inside"):
         import_pack(d)
 
@@ -165,26 +164,69 @@ def test_remove_refuses_builtin_and_in_use(home, capsys):
         remove(pid)
 
 
-@pytest.fixture
-def running(home):
-    d = Daemon()
-    d.listen()
-    yield d
-    assert d.server is not None
-    d.server.close()
+def test_user_packs_dir_follows_the_platform(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "WINDOWS", False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
+    assert config.user_packs_dir() == tmp_path / "d" / "keysound" / "packs"
+    monkeypatch.setattr(config, "WINDOWS", True)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "Local"))
+    assert config.user_packs_dir() == tmp_path / "Local" / "keysound" / "packs"
 
 
-def test_running_daemon_takes_a_new_pack_without_restart(running, home):
+@pytest.mark.parametrize("rate, cap", [(384000, None), (SR, 1000)])
+def test_audio_too_big_once_decoded_is_refused_before_decoding(home, monkeypatch, rate, cap):
+    if cap:
+        monkeypatch.setattr(userpacks, "MAX_DECODED_BYTES", cap)
+    monkeypatch.setattr(userpacks, "Pack", lambda *a: pytest.fail("decoded anyway"))
+    with pytest.raises(PackError, match="once decoded"):
+        import_pack(_folder(home / "src", audio=_audio(rate)))
+    assert _leftovers(home) == []
+
+
+def test_long_spans_and_huge_key_tables_are_refused(home):
+    long = _cfg(definitions={"KeyA": {"timing": [[0, 2500]]}})
+    many = _cfg(definitions={f"K{i}": {"timing": [[10, 70]]} for i in range(MAX_KEYS)} | _cfg()["definitions"])
+    for cfg, why in ((long, "at most 2000 ms"), (many, f"at most {MAX_KEYS}")):
+        with pytest.raises(PackError, match=why):
+            import_pack(_zip(home / "p.zip", {"config.json": json.dumps(cfg), "click.wav": _audio()}))
+
+
+def test_keys_with_empty_timing_fall_back_to_keya(home):
+    cfg = _cfg()
+    cfg["definitions"]["Space"]["timing"] = []
+    pid, warnings = import_pack(_folder(home / "src", cfg=cfg))
+    saved = json.loads((config.user_packs_dir() / pid / "config.json").read_text())
+    assert "Space" not in saved["definitions"] and warnings[0].startswith("102 of the 104")
+    assert slice_for(saved, "Space", True) == slice_for(saved, "KeyA", True)
+
+
+def _core_on(pid: str) -> Core:
+    config.save(config.Settings(build=Build(switch=pid)))
+    return Core()
+
+
+def test_running_daemon_takes_a_new_pack_without_restart(home):
+    core = Core()
     pid, _ = import_pack(_folder(home / "src"))
-    assert _pump(running, lambda: main(["set", "switch", pid])) == 0
-    assert running.engine.build.switch == pid
-    st = _pump(running, lambda: control.request("status"))
-    assert st["switch"] == pid
+    config.save(config.Settings(build=Build(switch=pid), mouse_switch="topre"))
+    assert core.reload() is None
+    assert core.engine.build.switch == pid and core.state()["switch"] == pid
 
 
-def test_pack_broken_after_import_keeps_the_daemon_on_the_old_switch(running, home, capsys):
+def test_pack_broken_after_import_keeps_the_daemon_on_the_old_switch(home):
+    core = Core()
     pid, _ = import_pack(_folder(home / "src"))
     (config.user_packs_dir() / pid / "sound.wav").write_bytes(b"garbage")
-    assert _pump(running, lambda: main(["set", "switch", pid])) == 1
-    assert "cannot load the pack" in capsys.readouterr().err
-    assert running.engine.build.switch == "mxBrown" and running.settings.build.switch == "mxBrown"
+    config.save(config.Settings(build=Build(switch=pid)))
+    assert "cannot load the pack" in (core.reload() or "")
+    assert core.engine.build.switch == "mxBrown" and core.settings.build.switch == "mxBrown"
+
+
+def test_reload_survives_the_current_pack_breaking(home):
+    pid, _ = import_pack(_folder(home / "src"))
+    core = _core_on(pid)
+    bank = core.engine._bank
+    (config.user_packs_dir() / pid / "sound.wav").write_bytes(b"garbage")
+    config.save(config.Settings(build=Build(switch=pid, volume=1.5), mouse_switch="topre"))
+    assert "cannot load the pack" in (core.reload() or "")
+    assert core.engine._bank is bank and core.engine._mouse_bank is None and core.settings.build.volume == 0.6

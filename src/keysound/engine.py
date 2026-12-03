@@ -349,14 +349,16 @@ class Engine:
     def build(self) -> Build:
         return self._bank.build
 
-    def set_build(self, build: Build):
-        self._bank = Voicebank(build, self.mixer.sr, self.root)
+    def set_build(self, build: Build, mouse_switch: str = ""):
+        """Swap in the banks for build and the click's switch together, or keep both old ones if a pack fails."""
+        bank = self._bank if build == self.build else Voicebank(build, self.mixer.sr, self.root)
+        same = not mouse_switch or mouse_switch == build.switch
+        mouse = None if same else Voicebank(replace(build, switch=mouse_switch), self.mixer.sr, self.root)
+        self._bank, self._mouse_bank = bank, mouse
 
     def set_mouse_switch(self, switch: str):
         """Give clicks their own switch, keeping the keyboard's case, foam and sculpt; "" = none."""
-        b = self.build
-        same = not switch or switch == b.switch
-        self._mouse_bank = None if same else Voicebank(replace(b, switch=switch), self.mixer.sr, self.root)
+        self.set_build(self.build, switch)
 
     def key(self, code: str, down: bool, gain: float = 1.0):
         self._play(self._bank, code, down, gain)

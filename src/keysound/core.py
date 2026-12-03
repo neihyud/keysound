@@ -215,16 +215,12 @@ class Core:
             notify(self.settings.notify, f"Config error: {e}")
             return str(e)
         old = self.settings
-        try:
-            if new.build != old.build:
-                self.engine.set_build(new.build)
-            if new.mouse_switch != old.mouse_switch or new.build != old.build:
-                self.engine.set_mouse_switch(new.mouse_switch)
-        except Exception as e:  # noqa: BLE001 - an imported pack that no longer loads; keep playing the old one
-            log.error("reload failed: %s", e)
-            self.engine.set_build(old.build)
-            self.engine.set_mouse_switch(old.mouse_switch)
-            return f"cannot load the pack: {e}"
+        if new.build != old.build or new.mouse_switch != old.mouse_switch:
+            try:
+                self.engine.set_build(new.build, new.mouse_switch)
+            except Exception as e:  # noqa: BLE001 - an imported pack that no longer loads; keep playing the old one
+                log.error("reload failed: %s", e)
+                return f"cannot load the pack: {e}"
         if new.build.switch != old.build.switch:
             notify(new.notify, f"Switch: {new.build.switch}")
         self.engine.soften = new.soften_fast
