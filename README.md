@@ -6,9 +6,11 @@ Tiếng bàn phím cơ cho mọi app trên Linux (niri/Wayland, cả X11), chạ
   không ghi log phím nào. Chỉ dùng key code và trạng thái nhấn/nhả, không đọc ký tự.
 - Phát tiếng qua PortAudio → PipeWire. Stream tự tạm dừng sau 5 giây không gõ (CPU lúc rảnh ≈ 0) và
   chạy lại trong khoảng 0,3 ms khi có phím.
-- Âm thanh: 7 pack ghi âm switch thật của [Mechvibes](https://github.com/hainguyents13/mechvibes) (MIT,
-  xem `src/keysound/packs/MECHVIBES-LICENSE.txt`). Case, foam, lube và cỡ phím chỉnh pitch/EQ/độ tắt
-  tiếng trên bản ghi gốc.
+- Âm thanh: 9 pack ghi âm switch thật của [Mechvibes](https://github.com/hainguyents13/mechvibes) (MIT,
+  xem `src/keysound/packs/MECHVIBES-LICENSE.txt`) và pack cộng đồng "Velvet Moss" của Morg
+  ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), xem
+  `src/keysound/packs/velvet-moss/NOTICE.txt`). Case, foam, lube và cỡ phím chỉnh pitch/EQ/độ tắt
+  tiếng trên bản ghi gốc. Êm khi đeo tai nghe lâu: `brownAbs`, `blackAbs`, `moss`.
 - Hạn chế: Linux không có "Secure Input" như macOS, nên ô mật khẩu vẫn kêu.
 
 ## Cài đặt
@@ -36,12 +38,14 @@ keysound list                   # các switch / case / foam có sẵn
 keysound try topre --case wood  # nghe thử, KHÔNG lưu (tôn trọng only_headphones; --force để bỏ qua)
 keysound set switch mxBlue      # đổi switch, lưu và áp dụng ngay
 keysound set foam full
-keysound set volume 0.4         # hoặc tương đối: +0.05 / -0.05
+keysound set volume 1.5         # 0..2; hoặc tương đối: +0.05 / -0.05
 keysound cycle switch           # sang switch kế tiếp (--back: lùi)
 keysound toggle                 # tắt/bật tiếng; còn có mute / unmute
 keysound status                 # --json cho script
 keysound watch                  # in trạng thái JSON mỗi khi đổi (cho thanh bar)
-keysound keyboards              # bàn phím nào đang được nghe / bị bỏ qua
+keysound keyboards              # bàn phím / chuột nào đang được nghe / bị bỏ qua
+keysound set mouse on           # tiếng click chuột (mặc định tắt)
+keysound set soften_fast off    # tắt tự dịu tiếng khi gõ nhanh (mặc định bật)
 keysound stop
 journalctl --user -u keysound -f
 ```
@@ -64,6 +68,23 @@ keysound set ignore_keyboards 'libvirtualhid*'   # nhiều mẫu: phân tách b�
 keysound set ignore_keyboards ''                 # bỏ hết
 ```
 
+## Tiếng click chuột
+
+`keysound set mouse on` (mặc định tắt) cho nút trái/phải/giữa phát một tiếng nhấn phím nhỏ của
+switch hiện tại: chỉ khi nhấn (không kêu lúc nhả), nhỏ hơn tiếng phím, không đọc vị trí hay cuộn.
+Chuột hiện trong `keysound keyboards`, tuân theo `ignore_keyboards`, mute và only_headphones như
+bàn phím. Touchpad không được tính là chuột. Thiết bị vừa là bàn phím vừa có nút chuột chỉ kêu một
+lần, và nút chuột của nó cũng chỉ kêu khi `mouse` bật.
+
+## Tự dịu tiếng khi gõ nhanh
+
+`soften_fast` (mặc định bật) hạ nhẹ mỗi tiếng phím khi bạn gõ nhanh, để chuỗi phím dồn dập không
+thành một khối ồn khi đeo tai nghe lâu. Nhịp gõ là số lần nhấn (cả click chuột nếu `mouse` bật) trong
+khoảng 1 giây gần nhất: dưới khoảng 5 phím/giây không đổi gì, rồi giảm mượt tới tối đa 3,5 dB từ
+khoảng 14 phím/giây (8 phím/giây ≈ −1,2 dB). Mức chỉ đổi một chút ở mỗi lần nhấn, không đổi giữa các
+tiếng, và về lại bình thường sau khoảng 1 giây gõ chậm hay dừng. Không thêm độ trễ. Đây là việc riêng
+của engine, khác limiter chống méo trong mixer. `keysound status` hiện trạng thái bật/tắt.
+
 ## Widget cho noctalia
 
 `contrib/noctalia/keysound/` là plugin cho noctalia-shell (plugin API 26), gồm icon trên bar và một
@@ -73,8 +94,8 @@ service nếu chưa chạy). Cuộn: chỉnh âm lượng.
 
 Panel chỉnh được mọi thứ trong config: bật/tắt tiếng, switch (kèm nút nghe thử), case, foam, âm
 lượng, lube, pitch/brightness/depth, chế độ chỉ phát qua tai nghe (kèm nút "coi đầu ra này là tai
-nghe"), bật/tắt từng bàn phím và thông báo. Mỗi thay đổi được ghi qua `keysound set`, nên lưu vào
-config và áp dụng ngay. Mở panel bằng lệnh: `noctalia msg panel-toggle neihyud/keysound:panel`.
+nghe"), bật/tắt từng bàn phím, tiếng click chuột và thông báo. Mỗi thay đổi được ghi qua
+`keysound set`, nên lưu vào config và áp dụng ngay. Mở panel bằng lệnh: `noctalia msg panel-toggle neihyud/keysound:panel`.
 
 ```fish
 cp -r contrib/noctalia/keysound ~/.local/share/noctalia/plugins/

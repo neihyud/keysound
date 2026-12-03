@@ -17,6 +17,8 @@ class Settings:
     only_headphones: bool = False
     headphone_sinks: tuple[str, ...] = ()  # sink names to treat as headphones (`keysound outputs`)
     ignore_keyboards: tuple[str, ...] = ()  # device-name globs to stay silent for (`keysound keyboards`)
+    mouse: bool = False
+    soften_fast: bool = True
 
 
 def config_path() -> Path:
@@ -49,6 +51,8 @@ def from_dict(d: dict) -> Settings:
         only_headphones=bool(d.get("only_headphones", False)),
         headphone_sinks=_str_list(d, "headphone_sinks"),
         ignore_keyboards=_str_list(d, "ignore_keyboards"),
+        mouse=bool(d.get("mouse", False)),
+        soften_fast=bool(d.get("soften_fast", True)),
     )
 
 
@@ -78,6 +82,10 @@ def to_toml(s: Settings) -> str:
         "",
         "# Keyboards to stay silent for, as glob patterns on the device name (`keysound keyboards`).",
         f"ignore_keyboards = {_fmt(s.ignore_keyboards)}",
+        "# Soft click on left/right/middle mouse button presses (mice obey ignore_keyboards too).",
+        f"mouse = {_fmt(s.mouse)}",
+        "# Turn keystrokes down a few dB while typing fast, back to normal when typing slows.",
+        f"soften_fast = {_fmt(s.soften_fast)}",
         "",
         "[sculpt]  # each -1..1",
     ]

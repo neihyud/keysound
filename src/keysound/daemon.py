@@ -26,6 +26,9 @@ from .keymap import code_for
 
 log = logging.getLogger("keysound")
 RESCAN_SECONDS = 3.0
+MOUSE_BUTTONS = frozenset({ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE})
+MOUSE_SOUND = "KeyA"
+MOUSE_GAIN = 0.6
 _WAKE, _SERVER = object(), object()  # selector tags; compared with `is`
 
 
@@ -36,6 +39,13 @@ class AlreadyRunning(RuntimeError):
 def is_keyboard(dev: evdev.InputDevice) -> bool:
     keys = dev.capabilities().get(ecodes.EV_KEY, [])
     return ecodes.KEY_A in keys and ecodes.KEY_SPACE in keys
+
+
+def is_mouse(dev: evdev.InputDevice) -> bool:
+    caps = dev.capabilities()
+    keys, rel = caps.get(ecodes.EV_KEY, []), caps.get(ecodes.EV_REL, [])
+    return (ecodes.BTN_LEFT in keys and ecodes.REL_X in rel and ecodes.REL_Y in rel
+            and ecodes.BTN_TOUCH not in keys and ecodes.BTN_TOOL_FINGER not in keys)
 
 
 def ignored(name: str, patterns: tuple[str, ...]) -> bool:
@@ -73,9 +83,12 @@ class Daemon:
         self.settings = config.load()
         self.engine = Engine(self.settings.build)
         self.engine.muted = load_muted()
+        self.engine.soften = self.settings.soften_fast
         self.sel = selectors.DefaultSelector()
         self.devices: dict[str, evdev.InputDevice] = {}  # path → keyboard we listen to
         self.skipped: dict[str, tuple[int, str]] = {}  # path → (ctime, name): not a keyboard, or ignored
+        self.mice: set[str] = set()  # paths in self.devices that are a mouse and not a keyboard
+        self.off_mice: dict[str, str] = {}  # path → name: mice skipped while `mouse` is off
         self.held: set[int] = set()
         self.running = True
         self.watcher = output.Watcher()
@@ -106,7 +119,10 @@ class Daemon:
             "notify": self.settings.notify,
             "headphone_sinks": list(self.settings.headphone_sinks),
             "ignore_keyboards": list(self.settings.ignore_keyboards),
-            "keyboards": sorted(d.name for d in self.devices.values()),
+            "mouse": self.settings.mouse,
+            "soften_fast": self.settings.soften_fast,
+            "keyboards": sorted(d.name for p, d in self.devices.items() if p not in self.mice),
+            "mice": sorted(self.devices[p].name for p in self.mice),
             "ignored_keyboards": sorted({n for _, n in self.skipped.values() if n}),
             "audio_reopens": self.engine.mixer.reopens,
         }
@@ -209,8 +225,12 @@ class Daemon:
             err = self.reload()
             return {"ok": err is None, "error": err, **self.state()}
         if cmd == "keyboards":
-            rows = [{"name": d.name, "path": p, "listening": True} for p, d in self.devices.items()]
-            rows += [{"name": n, "path": p, "listening": False} for p, (_, n) in self.skipped.items() if n]
+            rows = [{"name": d.name, "path": p, "listening": True, "mouse": p in self.mice}
+                    for p, d in self.devices.items()]
+            rows += [{"name": n, "path": p, "listening": False, "mouse": False}
+                     for p, (_, n) in self.skipped.items() if n]
+            rows += [{"name": n, "path": p, "listening": False, "mouse": True, "off": True}
+                     for p, n in self.off_mice.items()]
             return {"ok": True, "keyboards": sorted(rows, key=lambda r: r["path"])}
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
@@ -241,6 +261,13 @@ class Daemon:
                 if ignored(dev.name, new.ignore_keyboards):
                     self.drop(dev, why="now ignoring")
             self.skipped.clear()  # re-evaluate on the next rescan
+        if new.mouse != self.settings.mouse:
+            if not new.mouse:
+                for path in list(self.mice):
+                    self.drop(self.devices[path], why="mouse off:")
+            self.skipped.clear()
+            self.off_mice.clear()
+        self.engine.soften = new.soften_fast
         self.settings = new
         self.output_stale = True
         self.verdict = None
@@ -254,6 +281,7 @@ class Daemon:
         for path in list(self.skipped):
             if path not in present:
                 del self.skipped[path]
+                self.off_mice.pop(path, None)
         for path in present:
             if path in self.devices:
                 continue
@@ -268,20 +296,28 @@ class Daemon:
             except OSError:
                 continue
             kb = is_keyboard(dev)
-            if kb and not ignored(dev.name, self.settings.ignore_keyboards):
+            mouse = not kb and is_mouse(dev)
+            off = mouse and not self.settings.mouse
+            wanted = (kb or mouse) and not off
+            if wanted and not ignored(dev.name, self.settings.ignore_keyboards):
                 self.devices[path] = dev
+                if mouse:
+                    self.mice.add(path)
                 self.sel.register(dev, selectors.EVENT_READ, dev)
                 log.info("listening on %s (%s)", dev.name, path)
             else:
-                # Keep ignored keyboards' names so `keysound keyboards` can list them.
-                if kb:
+                # Keep ignored devices' names so `keysound keyboards` can list them.
+                if wanted:
                     log.info("ignoring %s (%s)", dev.name, path)
-                self.skipped[path] = (ctime, dev.name if kb else "")
+                elif off:
+                    self.off_mice[path] = dev.name
+                self.skipped[path] = (ctime, dev.name if wanted else "")
                 dev.close()
 
     def drop(self, dev: evdev.InputDevice, why: str = "lost") -> None:
         log.info("%s %s (%s)", why, dev.name, dev.path)
         self.devices = {p: d for p, d in self.devices.items() if d is not dev}
+        self.mice &= self.devices.keys()
         try:
             self.sel.unregister(dev)
         except (KeyError, ValueError):
@@ -302,6 +338,11 @@ class Daemon:
         for ev in events:
             if ev.type != ecodes.EV_KEY or ev.value == 2:  # 2 = autorepeat
                 continue
+            click = ev.code in MOUSE_BUTTONS
+            if click and not self.settings.mouse:
+                continue
+            if not click and (dev.path in self.mice or ecodes.BTN_MOUSE <= ev.code < ecodes.BTN_JOYSTICK):
+                continue
             down = ev.value == 1
             # Track held keys so a release without a press (e.g. after resume) stays silent.
             if down:
@@ -312,7 +353,11 @@ class Daemon:
                 self.held.discard(ev.code)
             else:
                 continue
-            self.engine.key(code_for(ev.code), down)
+            if click:
+                if down:
+                    self.engine.key(MOUSE_SOUND, True, MOUSE_GAIN)
+            else:
+                self.engine.key(code_for(ev.code), down)
 
     # ---- audio output policy ----
     def watch_output(self) -> None:

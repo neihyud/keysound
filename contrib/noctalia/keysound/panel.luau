@@ -235,7 +235,7 @@ local function buildSection()
         }),
       }),
     }),
-    slider("Volume", "volume", 0, 100, 5, drafts.volume or math.floor(st.volume * 100 + 0.5),
+    slider("Volume", "volume", 0, 200, 5, drafts.volume or math.floor(st.volume * 100 + 0.5),
       function(v) return `{math.floor(v)}%` end,
       sliderCommit("volume", function(v) st.volume = v / 100; set("volume", string.format("%.2f", v / 100)) end)),
     slider("Lube", "lube", 0, 3, 1, drafts.lube or st.lube,
@@ -311,12 +311,20 @@ local function keyboardSection()
   for _, name in ipairs(st.keyboards) do
     row(name, true)
   end
+  for _, name in ipairs(st.mice) do
+    row(name, true)
+  end
   for _, name in ipairs(st.ignored_keyboards) do
     row(name, false)
   end
   if #rows == 0 then
     table.insert(rows, ui.label({ text = "No keyboards found.", color = "on_surface_variant" }))
   end
+  table.insert(rows, toggleRow("Mouse clicks", st.mouse, function(v)
+    st.mouse = v == "true"
+    set("mouse", v == "true" and "on" or "off")
+    render()
+  end, "Soft click on left, right and middle button presses"))
   return section("Keyboards", ui.column({ gap = 8 }, rows))
 end
 
@@ -363,6 +371,7 @@ local function onStatus(line)
     -- Fields a daemon older than this panel does not send yet.
     value.sculpt = value.sculpt or { pitch = 0, brightness = 0, depth = 0 }
     value.keyboards = value.keyboards or {}
+    value.mice = value.mice or {}
     value.ignored_keyboards = value.ignored_keyboards or {}
     value.ignore_keyboards = value.ignore_keyboards or {}
     value.headphone_sinks = value.headphone_sinks or {}

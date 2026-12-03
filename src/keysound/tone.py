@@ -13,6 +13,9 @@ SWITCHES: dict[str, tuple[str, str]] = {
     "oreo": ("eg-oreo", "EG Oreo, creamy"),
     "crystal": ("eg-crystal-purple", "EG Crystal Purple, crisp click"),
     "topre": ("topre-purple-hybrid-pbt", "Topre Purple, thocky dome"),
+    "brownAbs": ("cherrymx-brown-abs", "Cherry MX Brown ABS, soft tactile"),
+    "blackAbs": ("cherrymx-black-abs", "Cherry MX Black ABS, muted linear"),
+    "moss": ("velvet-moss", "Velvet Moss, creamy lubed linear"),
 }
 
 CASES = ("aluminum", "plastic", "wood", "brass")
@@ -53,7 +56,7 @@ class Build:
     case: str = "aluminum"
     foam: str = "case"
     lube: int = 1  # 0..3
-    volume: float = 0.6  # 0..1
+    volume: float = 0.6  # 0..2
     sculpt: Sculpt = field(default_factory=Sculpt)
 
     def validated(self) -> Build:
@@ -67,7 +70,7 @@ class Build:
         return replace(
             self,
             lube=int(clamp(self.lube, 0, 3)),
-            volume=clamp(self.volume, 0, 1),
+            volume=clamp(self.volume, 0, 2),
             sculpt=Sculpt(*(clamp(v, -1, 1) for v in (self.sculpt.pitch, self.sculpt.brightness, self.sculpt.depth))),
         )
 

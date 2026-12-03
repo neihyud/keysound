@@ -1,0 +1,10 @@
+Velvet Moss sound pack
+
+Author: Morg
+Source: https://downloads.mechvibes.com/sound-packs/mv-be2a051daef741d890f22f67b7f4296a/r1-bcb03ec1.zip
+        (Mechvibes community sound pack mv-be2a051daef741d890f22f67b7f4296a, release r1)
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+         https://creativecommons.org/licenses/by/4.0/
+
+Files: config.json and audio.ogg, copied unmodified (icon.png not included).
+keysound changes the sound at playback only (level normalization, pitch and EQ).

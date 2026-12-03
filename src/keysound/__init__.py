@@ -18,7 +18,8 @@ from . import config, control
 from .tone import CASES, FOAMS, SWITCHES, Sculpt
 
 SETTABLE = ["switch", "case", "foam", "lube", "volume", "pitch", "brightness", "depth", "notify",
-            "only_headphones", "headphone_sinks", "ignore_keyboards"]
+            "only_headphones", "headphone_sinks", "ignore_keyboards", "mouse",
+            "soften_fast"]
 
 
 def _err(msg: str, code: int = 1) -> int:
@@ -45,7 +46,7 @@ def _apply(st: config.Settings, key: str, value: str) -> config.Settings:
         b = replace(b, volume=round(b.volume + float(value) if value[:1] in "+-" else float(value), 2))
     elif key in ("switch", "case", "foam"):
         b = replace(b, **{key: value})
-    elif key in ("notify", "only_headphones"):
+    elif key in ("notify", "only_headphones", "mouse", "soften_fast"):
         st = replace(st, **{key: _flag(value)})
     elif key in ("headphone_sinks", "ignore_keyboards"):
         st = replace(st, **{key: tuple(x.strip() for x in value.split(",") if x.strip())})
@@ -81,6 +82,10 @@ def _describe(s: dict) -> str:
         o = s["output"]
         lines.append(f"output: {o['sink']} → {'headphones' if o['headphones'] else 'speakers'} ({o['why']})")
     lines.append("keyboards: " + (", ".join(s["keyboards"]) or "none"))
+    if "mouse" in s:
+        lines.append("mouse: " + ("on · " + (", ".join(s["mice"]) or "no mouse found") if s["mouse"] else "off"))
+    if "soften_fast" in s:
+        lines.append("soften fast typing: " + ("on" if s["soften_fast"] else "off"))
     return "\n".join(lines)
 
 
@@ -134,8 +139,10 @@ def _keyboards() -> int:
     except control.NotRunning as e:
         return _err(str(e))
     for k in r["keyboards"]:
-        print(f"{'listening' if k['listening'] else 'ignored  '}  {k['name']}  ({k['path']})")
-    print("\nSilence a keyboard: keysound set ignore_keyboards 'NAME-GLOB[,…]'   e.g. 'libvirtualhid*'")
+        state = "listening" if k["listening"] else "mouse off" if k.get("off") else "ignored  "
+        print(f"{state}  {k['name']}{' [mouse]' if k.get('mouse') else ''}  ({k['path']})")
+    print("\nSilence a keyboard or mouse: keysound set ignore_keyboards 'NAME-GLOB[,…]'   e.g. 'libvirtualhid*'")
+    print("Mouse clicks: keysound set mouse on|off")
     return 0
 
 
@@ -152,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     lst = sub.add_parser("list", help="available switches, cases and foams")
     lst.add_argument("--json", action="store_true")
     sub.add_parser("outputs", help="audio outputs and whether each counts as headphones")
-    sub.add_parser("keyboards", help="keyboards the daemon listens to or ignores")
+    sub.add_parser("keyboards", help="keyboards and mice the daemon listens to or ignores")
     t = sub.add_parser("try", help="preview a switch without saving, e.g. `keysound try topre --case wood`")
     t.add_argument("switch", nargs="?", choices=list(SWITCHES))
     t.add_argument("--case", choices=CASES)
@@ -209,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         for k, (_, desc) in SWITCHES.items():
             print(f"  {'*' if k == cur.switch else ' '} {k:<8} {desc}")
         print(f"case:   {', '.join(CASES)}\nfoam:   {', '.join(FOAMS)}")
-        print(f"lube: 0..3   volume: 0..1   {', '.join(Sculpt.__dataclass_fields__)}: -1..1")
+        print(f"lube: 0..3   volume: 0..2   {', '.join(Sculpt.__dataclass_fields__)}: -1..1")
         print("Preview without saving: keysound try SWITCH [--case CASE] [--foam FOAM]")
         return 0
     if a.cmd == "outputs":

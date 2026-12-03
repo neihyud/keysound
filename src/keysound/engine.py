@@ -20,6 +20,16 @@ VARIANTS = (0.985, 1.0, 1.015)  # small pitch spread so repeats don't sound robo
 MAX_VOICES = 24
 IDLE_PAUSE_SECONDS = 5.0
 STALL_SECONDS = 2.5
+TARGET_LOUDNESS = 0.05  # typical keystroke level of every pack, about where the Cherry packs sit
+PEAK_CEILING = 1.0
+LIMIT = 0.8  # the mixer turns its gain down when the sum would go past this
+KNEE = 0.8  # soft clip above this catches what the limiter's 1 ms attack lets through
+ATTACK_FRAMES = 48
+RELEASE_SECONDS = 0.15
+PACE_SECONDS = 1.0  # memory of the typing-rate estimate
+PACE_EASY = 5.0  # presses per second below which nothing changes
+PACE_FAST = 14.0  # presses per second where the softening reaches PACE_MAX_DB
+PACE_MAX_DB = 3.5
 
 log = logging.getLogger("keysound")
 
@@ -103,6 +113,24 @@ class Pack:
             raise ValueError(f"{name}: only Mechvibes 'single' packs are supported")
         data, self.sr = sf.read(d / self.cfg["audio_file"], dtype="float32", always_2d=True)
         self.samples = data.mean(axis=1)
+        self.samples *= normalize_gain(self.samples, self.sr, self.cfg)
+
+
+def normalize_gain(samples: np.ndarray, sr: int, cfg: dict) -> float:
+    """Gain that brings a pack's typical keystroke to TARGET_LOUDNESS (loudest 10 ms RMS,
+    median over keystrokes) without its loud keystrokes passing PEAK_CEILING."""
+    spans = {tuple(t[:2]) for d in cfg["definitions"].values() for t in d.get("timing") or ()}
+    w = max(1, int(0.01 * sr))
+    loud, peaks = [], []
+    for a, b in spans:
+        c = samples[int(a * sr / 1000) : int(b * sr / 1000)].astype(np.float64)
+        if len(c) >= w:
+            e = np.concatenate(([0.0], np.cumsum(c * c)))
+            loud.append(np.sqrt(max(0.0, (e[w:] - e[:-w]).max()) / w))
+            peaks.append(np.abs(c).max())
+    if not loud or np.median(loud) <= 0:
+        return 1.0
+    return float(min(TARGET_LOUDNESS / np.median(loud), PEAK_CEILING / np.percentile(peaks, 99)))
 
 
 class Voicebank:
@@ -143,6 +171,8 @@ class Mixer:
         self._last_play = 0.0
         self._last_callback = 0.0
         self.reopens = 0
+        self._gain = 1.0
+        self._release = 1 - np.exp(-blocksize / (RELEASE_SECONDS * sr))
 
     def _open_portaudio(self, reinit: bool):
         import sounddevice as sd
@@ -228,7 +258,23 @@ class Mixer:
             if v[1] < len(s):
                 alive.append(v)
         self._voices = alive
-        return np.clip(out, -1.0, 1.0, out=out)
+        return self._limit(out)
+
+    def _limit(self, out: np.ndarray) -> np.ndarray:
+        peak = float(np.abs(out).max(initial=0.0))
+        target = min(1.0, LIMIT / peak) if peak > 0 else 1.0
+        g0 = self._gain
+        g1 = target if target < g0 else g0 + (target - g0) * self._release
+        ramp = np.full(len(out), g1, np.float32)
+        n = len(out) if g1 >= g0 else min(len(out), ATTACK_FRAMES)
+        ramp[:n] = np.linspace(g0, g1, n, endpoint=False)
+        self._gain = g1
+        out *= ramp
+        over = np.abs(out) > KNEE
+        if over.any():
+            x = out[over]
+            out[over] = np.sign(x) * (KNEE + (1 - KNEE) * np.tanh((np.abs(x) - KNEE) / (1 - KNEE)))
+        return out
 
     def callback(self, outdata, frames, _time, _status):
         self._last_callback = time.monotonic()
@@ -258,7 +304,33 @@ def demo_clip(build: Build, sr: int = 48000, root: Path = PACKS_DIR) -> np.ndarr
         if s is not None:
             i = int(at * sr)
             out[i : i + len(s)] += s[: len(out) - i]
-    return np.clip(out * build.volume, -1, 1)
+    mixer = Mixer(sr)
+    mixer.play(out, build.volume)
+    blocks = -(-len(out) // mixer.blocksize)
+    return np.concatenate([mixer.mix(mixer.blocksize) for _ in range(blocks)])[: len(out)]
+
+
+class Pacer:
+    """Turns keystrokes down a little while typing fast. Leaky count of recent presses, so the
+    gain moves a bit per press, never between presses, and needs no timer to recover."""
+
+    def __init__(self):
+        self.rate = 0.0  # presses per second, decayed to self._at
+        self._at = 0.0
+
+    def _decay(self, now: float) -> None:
+        self.rate *= np.exp(-max(0.0, now - self._at) / PACE_SECONDS)
+        self._at = now
+
+    def gain(self, now: float) -> float:
+        self._decay(now)
+        x = min(1.0, max(0.0, (self.rate - PACE_EASY) / (PACE_FAST - PACE_EASY)))
+        return float(10 ** (-PACE_MAX_DB * x * x * (3 - 2 * x) / 20))
+
+    def press(self, now: float) -> float:
+        self._decay(now)
+        self.rate += 1 / PACE_SECONDS
+        return self.gain(now)
 
 
 class Engine:
@@ -267,6 +339,8 @@ class Engine:
         self.root = root
         self.muted = False  # user toggle
         self.allowed = True  # output policy, e.g. only_headphones
+        self.soften = True  # soften_fast setting
+        self.pacer = Pacer()
         self._bank = Voicebank(build, sr, root)
 
     @property
@@ -276,11 +350,13 @@ class Engine:
     def set_build(self, build: Build):
         self._bank = Voicebank(build, self.mixer.sr, self.root)
 
-    def key(self, code: str, down: bool):
+    def key(self, code: str, down: bool, gain: float = 1.0):
         if self.muted or not self.allowed:
             return
         bank = self._bank
+        now = time.monotonic()
+        pace = self.pacer.press(now) if down else self.pacer.gain(now)
         s = bank.get(code, down)
         if s is not None:
             jitter = 10 ** (random.uniform(-1.5, 1.5) / 20)
-            self.mixer.play(s, bank.build.volume * jitter)
+            self.mixer.play(s, bank.build.volume * gain * jitter * (pace if self.soften else 1.0))
