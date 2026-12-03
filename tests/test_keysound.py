@@ -22,8 +22,8 @@ from keysound.engine import (
     normalize_gain,
     render,
 )
-from keysound.keymap import EVDEV_TO_CODE, code_for
 from keysound.tone import SWITCHES, Build, Sculpt, Tone, slice_for, tone_for
+from keysound.windows import SCAN_TO_CODE
 
 SR = 48000
 
@@ -66,12 +66,15 @@ def test_slice_for_down_up_and_fallbacks():
 def test_every_mapped_key_has_a_sound_in_every_pack(switch):
     cfg = json.loads((PACKS_DIR / SWITCHES[switch][0] / "config.json").read_text())
     assert cfg["definition_method"] == "single"
-    main_keys = [c for c in EVDEV_TO_CODE.values() if not c.startswith("Numpad") and c not in ("NumLock", "IntlBackslash")]
+    main_keys = [c for c in SCAN_TO_CODE.values() if not c.startswith("Numpad") and c not in ("NumLock", "IntlBackslash")]
     missing = [c for c in main_keys if c not in cfg["definitions"]]
     assert not missing
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="evdev key codes come from the evdev package")
 def test_unknown_evdev_code_falls_back_to_keya():
+    from keysound.keymap import code_for
+
     assert code_for(30) == "KeyA" and code_for(57) == "Space" and code_for(99999) == "KeyA"
 
 

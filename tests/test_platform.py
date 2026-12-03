@@ -11,7 +11,6 @@ import pytest
 from keysound import _describe, config, control, main, windows
 from keysound.core import Client
 from keysound.engine import PACKS_DIR, Engine
-from keysound.keymap import EVDEV_TO_CODE
 from keysound.tone import MOUSE_GAIN, MOUSE_SOUND, MOUSE_SOUNDS, SWITCHES, Build
 from keysound.windows import LLKHF_EXTENDED, LLKHF_UP, SCAN_TO_CODE, decode_key, decode_mouse
 
@@ -42,12 +41,21 @@ def _pump(d, fn):
 
 # ---- Windows scan codes → pack key names ----
 
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="evdev key codes come from the evdev package")
+
+
+@linux_only
 def test_windows_table_covers_the_same_keys_as_linux():
+    from keysound.keymap import EVDEV_TO_CODE
+
     assert set(SCAN_TO_CODE.values()) == set(EVDEV_TO_CODE.values())
     assert len(SCAN_TO_CODE) == len(EVDEV_TO_CODE)
 
 
+@linux_only
 def test_plain_scan_codes_match_evdev_codes():
+    from keysound.keymap import EVDEV_TO_CODE
+
     # Set-1 make codes and evdev KEY_* agree for the main block; Pause is the one exception.
     for scan, code in SCAN_TO_CODE.items():
         if scan < 0x100 and scan != 0x45:
