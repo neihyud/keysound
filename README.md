@@ -139,6 +139,7 @@ lượng, lube, pitch/brightness/depth, chế độ chỉ phát qua tai nghe (k�
 nghe"), bật/tắt từng bàn phím, tiếng click chuột (khi bật: tiếng click, switch riêng, âm lượng
 click), tự dịu tiếng khi gõ nhanh và thông báo. Mỗi thay đổi được ghi qua `keysound set`, nên lưu
 vào config và áp dụng ngay. Mở panel bằng lệnh: `noctalia msg panel-toggle neihyud/keysound:panel`.
+Danh sách switch được đọc lại mỗi lần mở panel, nên pack vừa `keysound import`/`remove` hiện ra ngay.
 
 ```fish
 cp -r contrib/noctalia/keysound ~/.local/share/noctalia/plugins/

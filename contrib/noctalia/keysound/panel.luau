@@ -5,7 +5,8 @@
 -- a newer value for the same key replaces a queued one, so dragging a slider sends one write.
 
 local st = { running = false }
-local options = nil -- from `keysound list --json`, fetched on first open
+local options = nil -- from `keysound list --json`, re-fetched on every open to pick up imported packs
+local fetching = false
 local message = "" -- last error from a write, or a hint
 local closeButton = true
 
@@ -448,8 +449,10 @@ noctalia.state.watch("status", onStatus)
 function onOpen(_context)
   closeButton = noctalia.getSetting("shell.show_close_buttons") ~= false
   onStatus(noctalia.state.get("status"))
-  if options == nil then
+  if not fetching then
+    fetching = true
     noctalia.runAsync({ "keysound", "list", "--json" }, function(r)
+      fetching = false
       local value = r.exitCode == 0 and noctalia.json.decode(r.stdout) or nil
       if type(value) == "table" then
         options = value
