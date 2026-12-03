@@ -247,6 +247,60 @@ local function buildSection()
       sliderCommit("brightness", function(v) st.sculpt.brightness = v; set("brightness", fmt(v)) end)),
     slider("Depth", "depth", -1, 1, 0.1, drafts.depth or st.sculpt.depth, fmt,
       sliderCommit("depth", function(v) st.sculpt.depth = v; set("depth", fmt(v)) end)),
+    toggleRow("Soften fast typing", st.soften_fast, function(v)
+      st.soften_fast = v == "true"
+      set("soften_fast", v == "true" and "on" or "off")
+      render()
+    end, "Quieter, softer keystrokes during fast bursts"),
+  })
+end
+
+local function mouseControls()
+  local sounds = options and options.mouse_sound or { st.mouse_sound }
+  local switchNames = { "Same as keyboard" }
+  local switchIds = { "" }
+  for _, s in ipairs(options and options.switch or {}) do
+    table.insert(switchNames, s.id)
+    table.insert(switchIds, s.id)
+  end
+  if not contains(switchIds, st.mouse_switch) then
+    table.insert(switchNames, st.mouse_switch)
+    table.insert(switchIds, st.mouse_switch)
+  end
+
+  return ui.column({ gap = 12 }, {
+    ui.row({ gap = 12 }, {
+      ui.column({ gap = 8, flexGrow = 1 }, {
+        heading("Click sound"),
+        ui.select({
+          options = sounds,
+          selectedIndex = indexOf(sounds, st.mouse_sound),
+          onChange = function(i)
+            st.mouse_sound = sounds[(tonumber(i) or 0) + 1]
+            set("mouse_sound", st.mouse_sound)
+            render()
+          end,
+        }),
+      }),
+      ui.column({ gap = 8, flexGrow = 1 }, {
+        heading("Click switch"),
+        ui.select({
+          options = switchNames,
+          selectedIndex = indexOf(switchIds, st.mouse_switch),
+          onChange = function(i)
+            st.mouse_switch = switchIds[(tonumber(i) or 0) + 1]
+            set("mouse_switch", st.mouse_switch)
+            render()
+          end,
+        }),
+      }),
+    }),
+    slider("Click volume", "mouse_volume", 0, 200, 5, drafts.mouse_volume or math.floor(st.mouse_volume * 100 + 0.5),
+      function(v) return `{math.floor(v)}%` end,
+      sliderCommit("mouse_volume", function(v)
+        st.mouse_volume = v / 100
+        set("mouse_volume", string.format("%.2f", v / 100))
+      end)),
   })
 end
 
@@ -325,6 +379,9 @@ local function keyboardSection()
     set("mouse", v == "true" and "on" or "off")
     render()
   end, "Soft click on left, right and middle button presses"))
+  if st.mouse then
+    table.insert(rows, mouseControls())
+  end
   return section("Keyboards", ui.column({ gap = 8 }, rows))
 end
 
@@ -375,6 +432,12 @@ local function onStatus(line)
     value.ignored_keyboards = value.ignored_keyboards or {}
     value.ignore_keyboards = value.ignore_keyboards or {}
     value.headphone_sinks = value.headphone_sinks or {}
+    value.mouse_sound = value.mouse_sound or "KeyA"
+    value.mouse_volume = value.mouse_volume or 0.6
+    value.mouse_switch = value.mouse_switch or ""
+    if value.soften_fast == nil then
+      value.soften_fast = true
+    end
     st = value
     render()
   end

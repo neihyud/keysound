@@ -105,8 +105,9 @@ service nếu chưa chạy). Cuộn: chỉnh âm lượng.
 
 Panel chỉnh được mọi thứ trong config: bật/tắt tiếng, switch (kèm nút nghe thử), case, foam, âm
 lượng, lube, pitch/brightness/depth, chế độ chỉ phát qua tai nghe (kèm nút "coi đầu ra này là tai
-nghe"), bật/tắt từng bàn phím, tiếng click chuột và thông báo. Mỗi thay đổi được ghi qua
-`keysound set`, nên lưu vào config và áp dụng ngay. Mở panel bằng lệnh: `noctalia msg panel-toggle neihyud/keysound:panel`.
+nghe"), bật/tắt từng bàn phím, tiếng click chuột (khi bật: tiếng click, switch riêng, âm lượng
+click), tự dịu tiếng khi gõ nhanh và thông báo. Mỗi thay đổi được ghi qua `keysound set`, nên lưu
+vào config và áp dụng ngay. Mở panel bằng lệnh: `noctalia msg panel-toggle neihyud/keysound:panel`.
 
 ```fish
 cp -r contrib/noctalia/keysound ~/.local/share/noctalia/plugins/
