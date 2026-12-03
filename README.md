@@ -1,5 +1,7 @@
 # keysound
 
+[![CI](https://github.com/neihyud/keysound/actions/workflows/ci.yml/badge.svg)](https://github.com/neihyud/keysound/actions/workflows/ci.yml)
+
 Tiếng bàn phím cơ cho mọi app trên Linux (niri/Wayland, cả X11), chạy nền bằng systemd user service.
 Có thêm bản Windows (chưa kiểm thử trên máy thật), xem [Windows](#windows).
 
@@ -152,6 +154,9 @@ Mod+Shift+K hotkey-overlay-title="Keysound: mute/unmute" { spawn "keysound" "tog
 
 Chưa được kiểm thử trên máy Windows thật: phần logic dùng chung (bảng scan code → tên phím, kênh
 điều khiển, đường dẫn) có test chạy trên Linux, còn phần gọi Win32 được viết theo tài liệu Microsoft.
+CI (GitHub Actions) chạy test trên cả Linux và Windows, nhưng máy CI không có bàn phím, chuột hay
+thiết bị âm thanh thật: trên Windows nó kiểm các binding Win32, cài/gỡ hook, phím giả lập bằng
+`SendInput`, vòng lặp daemon và kênh điều khiển TCP, với stream âm thanh giả.
 
 - Bắt phím bằng low-level hook (`SetWindowsHookExW`, `WH_KEYBOARD_LL`, và `WH_MOUSE_LL` khi bật
   `mouse`) qua `ctypes`, không cần thư viện thêm, không cần quyền admin. Chỉ đọc scan code và cờ
@@ -197,3 +202,6 @@ uv run pytest -q
 uvx ruff check src tests
 pyright src tests
 ```
+
+Test chỉ có nghĩa trên Linux (evdev, socket Unix, `pactl`) tự skip trên Windows; `tests/test_windows_native.py`
+gọi Win32 thật nên chỉ chạy trên Windows.
