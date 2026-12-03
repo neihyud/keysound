@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -10,7 +11,6 @@ import pytest
 from keysound import _describe, config, control, main, windows
 from keysound.core import Client
 from keysound.engine import PACKS_DIR, Engine
-from keysound.keymap import EVDEV_TO_CODE
 from keysound.tone import MOUSE_GAIN, MOUSE_SOUND, MOUSE_SOUNDS, SWITCHES, Build
 from keysound.windows import LLKHF_EXTENDED, LLKHF_UP, SCAN_TO_CODE, decode_key, decode_mouse
 
@@ -41,12 +41,21 @@ def _pump(d, fn):
 
 # ---- Windows scan codes → pack key names ----
 
+linux_only = pytest.mark.skipif(sys.platform != "linux", reason="evdev key codes come from the evdev package")
+
+
+@linux_only
 def test_windows_table_covers_the_same_keys_as_linux():
+    from keysound.keymap import EVDEV_TO_CODE
+
     assert set(SCAN_TO_CODE.values()) == set(EVDEV_TO_CODE.values())
     assert len(SCAN_TO_CODE) == len(EVDEV_TO_CODE)
 
 
+@linux_only
 def test_plain_scan_codes_match_evdev_codes():
+    from keysound.keymap import EVDEV_TO_CODE
+
     # Set-1 make codes and evdev KEY_* agree for the main block; Pause is the one exception.
     for scan, code in SCAN_TO_CODE.items():
         if scan < 0x100 and scan != 0x45:
@@ -115,7 +124,8 @@ def test_package_imports_without_evdev(tmp_path):
             "import keysound, keysound.core, keysound.control, keysound.windows, keysound.engine\n"
             "sys.exit(keysound.main(['list', '--json']))")
     r = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60,
-                       env={"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path)})
+                       env={**os.environ, "HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path),
+                            "APPDATA": str(tmp_path), "LOCALAPPDATA": str(tmp_path)})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["mouse_sound"] == list(MOUSE_SOUNDS)
 
