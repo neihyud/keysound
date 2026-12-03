@@ -1,4 +1,5 @@
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -115,7 +116,8 @@ def test_package_imports_without_evdev(tmp_path):
             "import keysound, keysound.core, keysound.control, keysound.windows, keysound.engine\n"
             "sys.exit(keysound.main(['list', '--json']))")
     r = subprocess.run([sys.executable, "-c", code], check=False, capture_output=True, text=True, timeout=60,
-                       env={"HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path)})
+                       env={**os.environ, "HOME": str(tmp_path), "XDG_CONFIG_HOME": str(tmp_path),
+                            "APPDATA": str(tmp_path), "LOCALAPPDATA": str(tmp_path)})
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout)["mouse_sound"] == list(MOUSE_SOUNDS)
 
