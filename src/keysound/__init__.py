@@ -14,6 +14,7 @@ import json
 import logging
 import sys
 from dataclasses import replace
+from pathlib import Path
 
 from . import config, control
 from .tone import CASES, FOAMS, MOUSE_SOUNDS, SWITCHES, Sculpt
@@ -166,7 +167,32 @@ def _keyboards() -> int:
     return 0
 
 
+def _import(path: str, name: str | None) -> int:
+    from .userpacks import import_pack
+
+    try:
+        pid, warnings = import_pack(Path(path), name)
+    except (ValueError, OSError) as e:
+        return _err(f"import failed: {e}")
+    for w in warnings:
+        print(f"note: {w}", file=sys.stderr)
+    print(f"imported as switch {pid!r}: keysound try {pid}   keysound set switch {pid}")
+    return 0
+
+
+def _remove(pid: str) -> int:
+    from .userpacks import remove
+
+    try:
+        remove(pid)
+    except (ValueError, OSError) as e:
+        return _err(str(e))
+    print(f"removed {pid}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
+    config.register_user_packs()
     p = argparse.ArgumentParser(prog="keysound", description="Mechanical keyboard sounds for every app.")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("run", help="run the daemon in the foreground (systemd or a Windows startup entry uses this)")
@@ -188,6 +214,11 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("set", help="change one setting and apply it, e.g. `keysound set switch mxBlue`")
     s.add_argument("key", choices=SETTABLE)
     s.add_argument("value")
+    i = sub.add_parser("import", help="add a Mechvibes pack (zip or folder) as a new switch")
+    i.add_argument("path")
+    i.add_argument("--name", help="switch name (default: from the pack's name)")
+    r = sub.add_parser("remove", help="delete a pack added with `keysound import`")
+    r.add_argument("switch")
     c = sub.add_parser("cycle", help="move to the next switch (for a bar click or key binding)")
     c.add_argument("what", choices=["switch"])
     c.add_argument("--back", action="store_true")
@@ -250,6 +281,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"mouse_sound: {', '.join(MOUSE_SOUNDS)}   mouse_volume: 0..2   mouse_switch: a switch, or ''")
         print(f"lube: 0..3   volume: 0..2   {', '.join(Sculpt.__dataclass_fields__)}: -1..1")
         print("Preview without saving: keysound try SWITCH [--case CASE] [--foam FOAM]")
+        print("Add a Mechvibes pack: keysound import FILE.zip|FOLDER [--name NAME]; delete it: keysound remove NAME")
         return 0
     if a.cmd == "outputs":
         return _outputs()
@@ -263,6 +295,10 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as e:
             return _err(str(e), 2)
         return _save_and_apply(st, f"{a.key} = {a.value}")
+    if a.cmd == "import":
+        return _import(a.path, a.name)
+    if a.cmd == "remove":
+        return _remove(a.switch)
     if a.cmd == "cycle":
         st = config.load()
         ids = list(SWITCHES)

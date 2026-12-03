@@ -17,6 +17,7 @@ SWITCHES: dict[str, tuple[str, str]] = {
     "blackAbs": ("cherrymx-black-abs", "Cherry MX Black ABS, muted linear"),
     "moss": ("velvet-moss", "Velvet Moss, creamy lubed linear"),
 }
+BUILTIN_SWITCHES = frozenset(SWITCHES)
 
 CASES = ("aluminum", "plastic", "wood", "brass")
 FOAMS = ("none", "case", "full")

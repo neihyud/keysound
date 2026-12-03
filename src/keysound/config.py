@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import sys
 import tomllib
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
-from .tone import MOUSE_GAIN, MOUSE_SOUND, MOUSE_SOUNDS, SWITCHES, Build, Sculpt
+from .tone import BUILTIN_SWITCHES, MOUSE_GAIN, MOUSE_SOUND, MOUSE_SOUNDS, SWITCHES, Build, Sculpt
 
 WINDOWS = sys.platform == "win32"
+PACK_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}")
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,36 @@ def state_path() -> Path:
         return _windows_dir("LOCALAPPDATA", "Local") / "state.json"
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(base) / "keysound" / "state.json"
+
+
+def user_packs_dir() -> Path:
+    if WINDOWS:
+        return _windows_dir("LOCALAPPDATA", "Local") / "packs"
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / "keysound" / "packs"
+
+
+def is_builtin(switch: str) -> bool:
+    return switch.lower() in {k.lower() for k in BUILTIN_SWITCHES}
+
+
+def register_user_packs() -> None:
+    """Make SWITCHES the built-in switches plus the packs `keysound import` put in user_packs_dir()."""
+    for k in [k for k in SWITCHES if k not in BUILTIN_SWITCHES]:
+        del SWITCHES[k]
+    try:
+        dirs = sorted(user_packs_dir().iterdir())
+    except OSError:
+        return
+    for d in dirs:
+        if not PACK_ID.fullmatch(d.name) or is_builtin(d.name) or not d.is_dir():
+            continue
+        try:
+            name = json.loads((d / "config.json").read_text(encoding="utf-8")).get("name")
+        except (OSError, ValueError, AttributeError):
+            continue
+        desc = " ".join(name.split())[:60] if isinstance(name, str) and name.strip() else d.name
+        SWITCHES[d.name] = (str(d), f"{desc} (imported)")
 
 
 def _str_list(d: dict, key: str) -> tuple[str, ...]:
@@ -133,6 +166,7 @@ def to_toml(s: Settings) -> str:
 def load(path: Path | None = None) -> Settings:
     """Writes the defaults on first run."""
     path = path or config_path()
+    register_user_packs()
     if not path.exists():
         save(Settings(), path)
     return from_dict(tomllib.loads(path.read_text(encoding="utf-8")))

@@ -38,6 +38,7 @@ uv tool uninstall keysound
 
 ```fish
 keysound list                   # các switch / case / foam có sẵn
+keysound import pack.zip        # thêm pack Mechvibes, xem bên dưới
 keysound try topre --case wood  # nghe thử, KHÔNG lưu (tôn trọng only_headphones; --force để bỏ qua)
 keysound set switch mxBlue      # đổi switch, lưu và áp dụng ngay
 keysound set foam full
@@ -59,6 +60,34 @@ qua socket `$XDG_RUNTIME_DIR/keysound.sock`.
 
 Nếu PipeWire khởi động lại hay stream âm thanh bị treo (không có callback quá 2,5 giây), daemon tự
 mở lại stream, không cần restart service.
+
+## Thêm pack Mechvibes
+
+Pack cộng đồng trên [mechvibes.com](https://mechvibes.com) (file zip, hoặc thư mục đã giải nén) thêm
+được bằng một lệnh, không cần sửa code hay cài lại:
+
+```fish
+keysound import ~/Downloads/holy-panda.zip              # tên switch lấy từ tên pack
+keysound import ~/Downloads/holy-panda --name holyPanda # hoặc tự đặt tên
+keysound list                                           # pack đã nhập có đuôi "(imported)"
+keysound try holyPanda
+keysound set switch holyPanda
+keysound remove holyPanda                               # gỡ (phải chọn switch khác trước nếu đang dùng)
+```
+
+- Pack được lưu ở `~/.local/share/keysound/packs/<tên>/` (`$XDG_DATA_HOME`; Windows:
+  `%LOCALAPPDATA%\keysound\packs`), chỉ gồm `config.json` và một file âm thanh. Daemon đang chạy
+  dùng được ngay, không cần restart. Mức âm được chuẩn hóa như các pack có sẵn.
+- Chỉ nhận pack Mechvibes bản 2 (`config_version` "2") kiểu `single` (một file âm thanh, mỗi phím
+  một đoạn thời gian), âm thanh `.ogg`, `.wav`, `.flac` hoặc `.mp3`. Pack `multi` (mỗi phím một file),
+  pack Mechvibes 1, file âm thanh không đọc được hay pack không có tiếng cho `KeyA` bị từ chối kèm lý do.
+  Pack thiếu một số phím vẫn được nhận: phím thiếu phát tiếng của `KeyA`, và lệnh import liệt kê
+  các phím đó.
+- Zip được coi là không tin cậy: chỉ đọc `config.json` và đúng file âm thanh nó trỏ tới (tối đa
+  1 MB và 32 MB sau giải nén), ghi dưới tên do keysound đặt, không giải nén hay chạy gì khác.
+- Tên switch không được trùng switch có sẵn (không phân biệt hoa thường).
+- **Giấy phép:** pack cộng đồng có giấy phép riêng của tác giả. Kiểm tra và tuân thủ giấy phép của
+  pack bạn nhập là trách nhiệm của bạn.
 
 ## Bỏ qua một bàn phím
 
